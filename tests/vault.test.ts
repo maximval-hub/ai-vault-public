@@ -77,7 +77,7 @@ test("endpoint requires the token and lists the tools", async () => {
   try {
     assert.equal((await rpc({})).status, 401);
     const ok = await (await rpc({ "x-api-key": token })).json();
-    assert.equal(ok.result.tools.length, 15);
+    assert.equal(ok.result.tools.length, 16);
     const move = ok.result.tools.find((t: any) => t.name === "vault_move");
     assert.deepEqual(move.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
     assert.deepEqual(move.inputSchema.required, ["agent", "from", "to", "version"]);
@@ -281,4 +281,35 @@ test("GitHub move reuses the blob in a single tree", async () => {
   await new GitHubStore("a/b", "k", "main", f, 1).commit("h", [{ path: "memory/a.md", content: null }, { path: "A.md", sha: "blob" }], "m");
   assert.deepEqual(sent.map(x => x[0]), ["trees", "commits", "refs/heads/main"]);
   assert.deepEqual(sent[0][1].tree, [{ path: "memory/a.md", mode: "100644", type: "blob", sha: null }, { path: "A.md", mode: "100644", type: "blob", sha: "blob" }]);
+});
+
+test("the owner can cancel or take over a stuck task", async () => {
+  let time = Date.parse("2026-12-26T10:00:00Z");
+  const v = new Vault(new Fake(), () => new Date(time));
+  await v.createTopic("Claude", "Vivapadel", "padel", "Rackets");
+  const { task: a } = await v.createTask("Genspark", "WABi", "padel", "Create the group", "x");
+  const { task: b } = await v.createTask("Genspark", "Grok", "padel", "Count rackets", "x");
+  await v.claimTask("Grok", b);
+  assert.equal((await v.listTasks("open"))[0].stale, undefined);
+  time += 25 * 3600_000;
+  assert.equal((await v.start("Claude")).staleTasks.length, 2);
+  await assert.rejects(v.releaseTask("Claude", a, "cancel", ""), /OWNER_REQUEST_REQUIRED/);
+  await v.releaseTask("Claude", a, "cancel", "Close it");
+  assert.equal((await v.listTasks("open")).length, 0);
+  await v.releaseTask("Claude", b, "take", "Take it over");
+  const [mine] = await v.listTasks("in-progress");
+  assert.equal(mine.claimedBy, "Claude");
+  assert.equal(mine.stale, undefined);
+  await assert.rejects(v.finishTask("Grok", b, "x"), /CLAIMED_BY_ANOTHER_AI/);
+  await v.finishTask("Claude", b, "Counted.");
+});
+
+test("secrets are refused, ordinary text is not", async () => {
+  const v = new Vault(new Fake());
+  await v.createTopic("Claude", "Vivapadel", "padel", "Rackets");
+  for (const bad of ["AIza" + "a".repeat(35), "AKIA" + "A".repeat(16), "123456789:" + "a".repeat(35),
+    "IBAN GB82 WEST 1234 5698 7654 32 SEND TODAY", "PT50000201231234567890154", "password: Qwerty12", "Пароль = x9!kd"])
+    await assert.rejects(v.log("Claude", "padel", bad), /LOOKS_LIKE_SECRET/, bad);
+  for (const fine of ["Пароль: не храним в vault", "Flight TK1757, ref AB12CDEFGHJKLMNOP", "password reset is done", "PT50 is the country code"])
+    await v.log("Claude", "padel", fine);
 });
