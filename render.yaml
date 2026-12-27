@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ai-vault-connector
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: "off"
+    healthCheckPath: /healthz
+    envVars:
+      - key: VAULT_REPO
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: MCP_API_TOKEN
+        generateValue: true
